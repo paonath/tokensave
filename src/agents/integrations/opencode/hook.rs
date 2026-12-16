@@ -1,5 +1,7 @@
-//! `tokensave hook-opencode-pre-tool-use`: the command the managed `OpenCode`
-//! plugin relays native `grep`, `glob` and `bash`/`shell` calls to.
+//! `tokensave hook-opencode-pre-tool-use`: the command the `TokenSave` `OpenCode`
+//! plugin (tokensave-plugins `opencode/`) relays native `grep`, `glob` and
+//! `bash`/`shell` calls to. An empty `{}` envelope is the plugin's load-time
+//! probe and always exits 0.
 //!
 //! The plugin sends the same `{ tool, args, cwd, session_id }` envelope as the
 //! Kilo plugin (Kilo CLI is an `OpenCode` V1 fork), so the decision is
@@ -90,6 +92,9 @@ mod tests {
         assert_eq!(normalize_event("not json"), None);
         assert_eq!(normalize_event("[1,2]"), None);
         assert_eq!(evaluate_pre_tool_use("not json"), None);
+        // The plugin probes the command with `{}` at load and enables the
+        // guard only when it exits 0, so the probe must never block.
+        assert_eq!(evaluate_pre_tool_use("{}"), None);
         assert_eq!(
             evaluate_pre_tool_use(r#"{"tool":"read","args":{"path":"a.rs"}}"#),
             None

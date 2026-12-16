@@ -1,29 +1,22 @@
-//! Named values for the `OpenCode` search guardrail plugin and tool approvals.
+//! Named values for `OpenCode` plugin detection, the guardrail hook and tool
+//! approvals.
 
-/// Directory, beside the global `opencode.json` or under the project's
-/// `.opencode/`, that `OpenCode` scans for single-file `.ts` plugins (V1 and
-/// V2 both read the plural name).
-pub(super) const PLUGIN_DIR: &str = "plugins";
+/// Plugin directories, beside the global `opencode.json`, that `OpenCode`
+/// scans for single-file plugins (the plural is current; the singular is
+/// still accepted).
+pub(super) const PLUGIN_DIRS: [&str; 2] = ["plugins", "plugin"];
 
-/// Project directory that holds `OpenCode`'s project-scoped plugins.
-pub(super) const LOCAL_CONFIG_DIR: &str = ".opencode";
+/// Config keys that list plugin packages or paths (`plugins` in current
+/// releases, `plugin` in older ones).
+pub(super) const PLUGIN_CONFIG_KEYS: [&str; 2] = ["plugins", "plugin"];
 
-/// Managed guardrail plugin file name.
-pub(super) const PLUGIN_FILE: &str = "tokensave.ts";
+/// Name fragment that identifies the `TokenSave` plugin, as a file stem in a
+/// plugin directory or inside a package name or path in the config.
+pub(super) const PLUGIN_NAME_HINT: &str = "tokensave";
 
-/// First line of every managed plugin, used to refuse overwriting or deleting
-/// a file tokensave did not write.
-pub(super) const PLUGIN_MARKER: &str = "// tokensave-managed plugin";
-
-/// Placeholder in the plugin templates for the JSON-quoted binary path.
-pub(super) const PLUGIN_BIN_PLACEHOLDER: &str = "\"__TOKENSAVE_BIN__\"";
-
-/// V1 plugin source: a `"tool.execute.before"` handler. V1 plugin code does
-/// not run on V2, so each major gets its own template.
-pub(super) const PLUGIN_SOURCE_V1: &str = include_str!("plugin_v1.ts");
-
-/// V2 plugin source: `ctx.tool.hook("execute.before", ...)` inside `setup`.
-pub(super) const PLUGIN_SOURCE_V2: &str = include_str!("plugin_v2.ts");
+/// Where the `TokenSave` `OpenCode` plugin is maintained.
+pub(super) const PLUGIN_SOURCE: &str =
+    "https://github.com/tokensave-dev/tokensave-plugins/tree/main/opencode";
 
 /// `OpenCode` names an MCP tool `{server}_{tool}`, so this server's tools are
 /// `tokensave_<tool name>` in permission rules.

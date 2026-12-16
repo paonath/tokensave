@@ -5,19 +5,19 @@
 //! file (`$HOME/.config/opencode/opencode.json` or `$XDG_CONFIG_HOME/opencode/opencode.json`),
 //! and V2 prompt rules via `AGENTS.md` beside that config.
 //!
-//! `OpenCode` has no shell hooks, but its plugins run before every tool call
-//! (V1 `"tool.execute.before"`, V2 `ctx.tool.hook("execute.before")`), and a
-//! hook that throws blocks the call. Install writes a managed guardrail plugin
-//! per detected major (`plugins/tokensave.ts` beside the global config, or
-//! `.opencode/plugins/tokensave.ts` for `--local`) that relays native search
-//! calls to `tokensave hook-opencode-pre-tool-use`. Unless `manage_permissions`
-//! is off, install also approves the read-only tools by exact name: V1
-//! `permission`, V2 `permissions` rules.
+//! `OpenCode` has no shell hooks, but its plugins run before every tool call.
+//! The search guardrail is the `TokenSave` `OpenCode` plugin from tokensave-plugins
+//! (`opencode/`), which the user installs through `OpenCode`; it asks
+//! `tokensave hook-opencode-pre-tool-use` ([`hook`]) before native searches.
+//! This integration never writes or removes plugin files: doctor only reports
+//! whether the plugin is installed. Unless `manage_permissions` is off, install
+//! also approves the read-only tools by exact name: V1 `permission`, V2
+//! `permissions` rules.
 
 mod constants;
-mod guardrail;
 pub mod hook;
 mod permissions;
+mod plugin;
 
 use std::path::Path;
 
@@ -63,7 +63,7 @@ impl AgentIntegration for OpenCodeIntegration {
             approved: &approved,
             reset: ctx.force_permission_style,
         });
-        let bin = install_mcp_server(
+        install_mcp_server(
             &config_path,
             &ctx.tokensave_bin,
             &instructions_entry,
@@ -105,7 +105,6 @@ impl AgentIntegration for OpenCodeIntegration {
             // opencode.json's "instructions".
             write_managed_rules_file(&rules_path, &rules).map(|_| ())?;
         }
-        guardrail::install(&opencode_plugin_dir_for(ctx), &bin, v2)?;
 
         crate::agent_note!();
         crate::agent_note!("Setup complete. Next steps:");
@@ -113,6 +112,10 @@ impl AgentIntegration for OpenCodeIntegration {
         crate::agent_note!("  2. Start a new OpenCode session — tokensave tools are now available");
         crate::agent_note!(
             "  3. OpenCode will prompt for approval on first use of each write tool"
+        );
+        crate::agent_note!(
+            "  4. For the search guardrail, install the TokenSave OpenCode plugin: {}",
+            constants::PLUGIN_SOURCE
         );
         Ok(())
     }
@@ -132,7 +135,6 @@ impl AgentIntegration for OpenCodeIntegration {
             uninstall_prompt_rules(path).ok(); // legacy pre-#256 installs
         }
         remove_managed_rules_file(&rules_path);
-        guardrail::uninstall(&opencode_plugin_dir_for(ctx));
 
         crate::agent_note!();
         crate::agent_note!("Uninstall complete. Tokensave has been removed from OpenCode.");
@@ -169,16 +171,6 @@ impl AgentIntegration for OpenCodeIntegration {
             plan.rules(path, crate::agents::rules::LEGACY_RULES_MARKER, &[]);
         }
         plan.managed_rules(&rules_path);
-        plan.inspect(
-            "Guardrail plugin",
-            &guardrail::plugin_path(&opencode_plugin_dir_for(ctx)),
-            |text| {
-                Ok(
-                    guardrail::is_managed(text)
-                        .then_some(crate::agents::uninstall::Removal::Delete),
-                )
-            },
-        );
         Ok(())
     }
 
@@ -310,26 +302,6 @@ fn opencode_prompt_path_for(ctx: &InstallContext) -> std::path::PathBuf {
     }
 }
 
-/// Directory of the managed guardrail plugin: `plugins/` beside the global
-/// `opencode.json`, or `<project>/.opencode/plugins/` for `--local` (a
-/// `plugins/` folder beside a project-root `opencode.json` is not scanned).
-fn opencode_plugin_dir_for(ctx: &InstallContext) -> std::path::PathBuf {
-    match &ctx.scope {
-        InstallScope::Global => opencode_global_plugin_dir(&ctx.home),
-        InstallScope::Local { project_path } => project_path
-            .join(constants::LOCAL_CONFIG_DIR)
-            .join(constants::PLUGIN_DIR),
-    }
-}
-
-fn opencode_global_plugin_dir(home: &Path) -> std::path::PathBuf {
-    let config_path = opencode_config_path(home);
-    config_path.parent().map_or_else(
-        || default_opencode_dir(home).join(constants::PLUGIN_DIR),
-        |dir| dir.join(constants::PLUGIN_DIR),
-    )
-}
-
 /// Path to the managed tokensave rules file, colocated with `opencode.json`
 /// (`~/.config/opencode/tokensave.md` globally, `<project>/tokensave.md`
 /// locally).
@@ -406,8 +378,6 @@ struct PermissionGrants<'a> {
 }
 
 /// Register MCP server (and, when given, tool approvals) in opencode.json.
-/// Returns the binary the registered server runs, which the guardrail plugin
-/// must call too.
 ///
 /// Safety: creates a `.bak` backup before writing and restores it on any
 /// error. Uses strict JSON parsing so an existing file with invalid syntax
@@ -418,7 +388,7 @@ fn install_mcp_server(
     instructions_entry: &str,
     v2: bool,
     grants: Option<PermissionGrants<'_>>,
-) -> Result<String> {
+) -> Result<()> {
     let backup = backup_config_file(config_path)?;
     let mut config = match load_json_file_strict(config_path) {
         Ok(v) => v,
@@ -438,7 +408,7 @@ fn install_mcp_server(
     );
     let mcp_server = json!({
         "type": "local",
-        "command": [bin.clone(), "serve"]
+        "command": [bin, "serve"]
     });
     // #689: V2 reads servers only under `mcp.servers` and never resolves the
     // `instructions` array. Write the shape the detected major reads, and
@@ -474,7 +444,7 @@ fn install_mcp_server(
         "\x1b[32m✔\x1b[0m Added tokensave MCP server to {}",
         config_path.display()
     );
-    Ok(bin)
+    Ok(())
 }
 
 /// Add `entry` to the config's `"instructions"` array, creating it if absent
@@ -647,8 +617,8 @@ fn doctor_check_config(dc: &mut DoctorCounters, home: &Path, v2: bool) {
     }
 }
 
-/// Checks the guardrail plugin and the read-only tool approvals of the
-/// global install for the detected major.
+/// Checks the read-only tool approvals of the global install for the
+/// detected major, and reports whether the `TokenSave` plugin is installed.
 fn doctor_check_guardrail_and_permissions(dc: &mut DoctorCounters, home: &Path, v2: bool) {
     let config_path = opencode_config_path(home);
     if !config_path.exists() {
@@ -660,11 +630,8 @@ fn doctor_check_guardrail_and_permissions(dc: &mut DoctorCounters, home: &Path, 
     } else {
         dc.pass(PERMISSIONS_USER_MANAGED_DOCTOR);
     }
-    let registered_bin = config
-        .pointer("/mcp/servers/tokensave/command/0")
-        .or_else(|| config.pointer("/mcp/tokensave/command/0"))
-        .and_then(serde_json::Value::as_str);
-    guardrail::doctor_check(dc, &opencode_global_plugin_dir(home), registered_bin, v2);
+    let config_dir = config_path.parent().unwrap_or(home);
+    plugin::doctor_check(dc, config_dir, &config);
 }
 
 /// Whether the MCP entry launches `tokensave serve`.
